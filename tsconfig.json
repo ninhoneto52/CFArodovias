@@ -1,0 +1,383 @@
+import React, { useMemo, useState } from 'react';
+import JSZip from 'jszip';
+import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { Camera, Download, FileSpreadsheet, FileText, MapPinned, MessageCircle, Plus, Trash2 } from 'lucide-react';
+
+type FaunaRecord = {
+  id?: string;
+  idSequencial: string;
+  identificacao: string;
+  rodovia: string;
+  local: string;
+  km: string;
+  sentido: string;
+  data: string;
+  hora: string;
+  utmX: string;
+  utmY: string;
+  fuso: string;
+  latitude: string;
+  longitude: string;
+  nomePopular: string;
+  especie: string;
+  grupo: string;
+  familia: string;
+  faixaEtaria: string;
+  presencaGrupo: string;
+  condicao: string;
+  sinaisTrauma: string;
+  distanciaFaixaDominio: string;
+  observacoes: string;
+  fotoNome: string;
+  fotoDataUrl: string;
+};
+
+const initialForm: FaunaRecord = {
+  idSequencial: '', identificacao: '', rodovia: '', local: '', km: '', sentido: '', data: '', hora: '',
+  utmX: '', utmY: '', fuso: '23S', latitude: '', longitude: '', nomePopular: '', especie: '', grupo: '',
+  familia: '', faixaEtaria: '', presencaGrupo: '', condicao: '', sinaisTrauma: '', distanciaFaixaDominio: '',
+  observacoes: '', fotoNome: '', fotoDataUrl: '',
+};
+
+function cls(...parts: Array<string | false | undefined>) {
+  return parts.filter(Boolean).join(' ');
+}
+
+function buttonStyle(secondary = false) {
+  return {
+    padding: '12px 14px',
+    borderRadius: 16,
+    border: secondary ? '1px solid #cbd5e1' : 'none',
+    background: secondary ? '#fff' : '#0f172a',
+    color: secondary ? '#0f172a' : '#fff',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    gap: 8,
+    width: '100%',
+    fontWeight: 600,
+  };
+}
+
+function inputStyle() {
+  return {
+    width: '100%', padding: '12px 14px', borderRadius: 16, border: '1px solid #cbd5e1', background: '#fff'
+  };
+}
+
+function cardStyle() {
+  return {
+    background: '#fff', borderRadius: 24, padding: 16, boxShadow: '0 1px 2px rgba(0,0,0,0.06)'
+  } as const;
+}
+
+function downloadBlob(filename: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+function formatValue(value: unknown) {
+  return value === undefined || value === null || value === '' ? 'Sem informação' : String(value);
+}
+
+function escapeXml(value: unknown) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildInfoTable(rows: Array<[string, unknown]>) {
+  const tableRows = rows.map(([label, value]) => `
+    <tr>
+      <td style="padding:6px 8px;background:#f7f9fc;border:1px solid #d9e2ec;width:34%;"><b>${escapeXml(label)}</b></td>
+      <td style="padding:6px 8px;border:1px solid #d9e2ec;">${escapeXml(formatValue(value))}</td>
+    </tr>`).join('');
+  return `<table style="border-collapse:collapse;width:100%;font-size:12.5px;line-height:1.35;">${tableRows}</table>`;
+}
+
+function buildBalloonHtml(record: FaunaRecord, imageHref: string) {
+  const title = `${formatValue(record.rodovia)} | km ${formatValue(record.km)} | ${formatValue(record.nomePopular || record.especie)}`;
+  const photoSection = imageHref
+    ? `<div style="margin-top:14px;"><div style="font-size:14px;font-weight:700;color:#17324d;margin:0 0 6px 0;">Registro fotográfico</div><img src="${escapeXml(imageHref)}" style="max-width:100%;border:1px solid #d9e2ec;border-radius:6px;" /></div>`
+    : '';
+
+  return `<![CDATA[
+    <div style="font-family:Arial,Helvetica,sans-serif;min-width:640px;max-width:900px;color:#102a43;">
+      <div style="font-size:19px;font-weight:700;margin-bottom:8px;">${escapeXml(title)}</div>
+      <div style="margin:0 0 10px 0;padding:9px 12px;background:#eef4fb;border-left:4px solid #2f6fad;border-radius:4px;font-size:12.5px;">
+        <b>Registro de fauna atropelada.</b> Ficha sintética para consulta operacional e apoio ao controle de atropelamento nas rodovias monitoradas.
+      </div>
+      <div style="margin-top:12px;"><div style="font-size:14px;font-weight:700;color:#17324d;margin:0 0 6px 0;">Identificação do registro</div>
+        ${buildInfoTable([
+          ['Identificação do Registro', record.identificacao], ['Rodovia', record.rodovia], ['Local', record.local], ['Km', record.km],
+          ['Sentido', record.sentido], ['Data do registro', record.data], ['Hora do registro', record.hora],
+        ])}
+      </div>
+      <div style="margin-top:12px;"><div style="font-size:14px;font-weight:700;color:#17324d;margin:0 0 6px 0;">Caracterização biológica</div>
+        ${buildInfoTable([
+          ['Nome popular', record.nomePopular], ['Espécie (nome científico)', record.especie], ['Grupo taxonômico', record.grupo],
+          ['Família', record.familia], ['Classe etária', record.faixaEtaria], ['Presença de grupo social', record.presencaGrupo],
+        ])}
+      </div>
+      <div style="margin-top:12px;"><div style="font-size:14px;font-weight:700;color:#17324d;margin:0 0 6px 0;">Condição do animal</div>
+        ${buildInfoTable([
+          ['Condição do animal', record.condicao], ['Sinais visuais de trauma', record.sinaisTrauma],
+          ['Distância da Faixa de Domínio (DL)', record.distanciaFaixaDominio], ['Observações', record.observacoes],
+        ])}
+      </div>
+      <div style="margin-top:12px;"><div style="font-size:14px;font-weight:700;color:#17324d;margin:0 0 6px 0;">Localização</div>
+        ${buildInfoTable([
+          ['Coordenadas UTM E', record.utmX], ['Coordenadas UTM N', record.utmY], ['Fuso', record.fuso],
+          ['Latitude', record.latitude], ['Longitude', record.longitude],
+        ])}
+      </div>
+      ${photoSection}
+    </div>
+  ]]>`;
+}
+
+function generateKml(records: FaunaRecord[]) {
+  const style = `
+    <Style id="faunaStyle">
+      <IconStyle><scale>1.2</scale><Icon><href>http://maps.google.com/mapfiles/kml/paddle/grn-circle.png</href></Icon></IconStyle>
+      <LabelStyle><scale>0.95</scale></LabelStyle>
+      <BalloonStyle><textColor>ff102a43</textColor></BalloonStyle>
+    </Style>`;
+
+  const placemarks = records.map((record, index) => {
+    const imageHref = record.fotoDataUrl ? `files/${record.fotoNome || `foto_${index + 1}.jpg`}` : '';
+    const description = buildBalloonHtml(record, imageHref);
+    const longitude = record.longitude || '0';
+    const latitude = record.latitude || '0';
+    return `
+      <Placemark>
+        <name>${escapeXml(`km ${formatValue(record.km)} | ${formatValue(record.nomePopular || record.especie || 'Fauna')}`)}</name>
+        <Snippet maxLines="2">${escapeXml(`${formatValue(record.rodovia)} | ${formatValue(record.nomePopular)} | ${formatValue(record.especie)}`)}</Snippet>
+        <description>${description}</description>
+        <styleUrl>#faunaStyle</styleUrl>
+        <Point><coordinates>${escapeXml(longitude)},${escapeXml(latitude)},0</coordinates></Point>
+      </Placemark>`;
+  }).join('');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>registros_fauna.kmz</name>
+    ${style}
+    ${placemarks}
+  </Document>
+</kml>`;
+}
+
+async function buildKmzBlob(records: FaunaRecord[]) {
+  const zip = new JSZip();
+  zip.file('doc.kml', generateKml(records));
+  records.forEach((record, index) => {
+    if (!record.fotoDataUrl) return;
+    const base64 = record.fotoDataUrl.split(',')[1];
+    if (!base64) return;
+    const fileName = record.fotoNome || `foto_${index + 1}.jpg`;
+    zip.file(`files/${fileName}`, base64, { base64: true });
+  });
+  return zip.generateAsync({ type: 'blob' });
+}
+
+function buildExcelBlob(records: FaunaRecord[]) {
+  const rows = records.map(({ id, fotoDataUrl, ...rest }) => ({ ...rest }));
+  const worksheet = XLSX.utils.json_to_sheet(rows);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Registros');
+  const arrayBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+  return new Blob([arrayBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+function buildPdfBlob(records: FaunaRecord[]) {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFontSize(16);
+  doc.text('Relatório de Registro de Fauna Atropelada', 14, 14);
+  doc.setFontSize(10);
+  doc.text(`Total de registros: ${records.length}`, 14, 20);
+  autoTable(doc, {
+    startY: 26,
+    head: [['#', 'Rodovia', 'Km', 'Data/Hora', 'Nome popular', 'Espécie', 'Condição', 'Latitude', 'Longitude']],
+    body: records.map((record, index) => [
+      String(index + 1), record.rodovia || '', record.km || '', `${record.data || ''} ${record.hora || ''}`.trim(),
+      record.nomePopular || '', record.especie || '', record.condicao || '', record.latitude || '', record.longitude || '',
+    ]),
+    styles: { fontSize: 8 },
+  });
+  return doc.output('blob');
+}
+
+async function shareGeneratedFile(blob: Blob, filename: string, title: string) {
+  const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+  const nav = navigator as Navigator & { canShare?: (data?: ShareData) => boolean };
+  if (nav.share && nav.canShare?.({ files: [file] })) {
+    await nav.share({ title, text: title, files: [file] });
+    return true;
+  }
+  downloadBlob(filename, blob);
+  return false;
+}
+
+function Field({ label, value, onChange, placeholder, type = 'text' }: {label: string; value: string; onChange: (v:string)=>void; placeholder: string; type?: string}) {
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <label style={{ fontSize: 14, fontWeight: 600 }}>{label}</label>
+      <input value={value} type={type} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} style={inputStyle()} />
+    </div>
+  );
+}
+
+export default function App() {
+  const [form, setForm] = useState<FaunaRecord>(initialForm);
+  const [records, setRecords] = useState<FaunaRecord[]>([]);
+  const total = useMemo(() => records.length, [records]);
+
+  const updateField = (field: keyof FaunaRecord, value: string) => setForm((p) => ({ ...p, [field]: value }));
+  const addRecord = () => {
+    const recordId = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}`;
+    setRecords((p) => [...p, { ...form, id: recordId }]);
+    setForm(initialForm);
+  };
+  const removeRecord = (id?: string) => id && setRecords((p) => p.filter((r) => r.id !== id));
+
+  const onImageSelected = (file?: File) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setForm((p) => ({ ...p, fotoNome: file.name, fotoDataUrl: String(reader.result || '') }));
+    reader.readAsDataURL(file);
+  };
+
+  const fields: Array<{ key: keyof FaunaRecord; label: string; placeholder: string; type?: string }> = [
+    { key: 'rodovia', label: 'Rodovia', placeholder: 'Ex.: BR-393/RJ' },
+    { key: 'local', label: 'Local', placeholder: 'Ex.: Sapucaia/RJ' },
+    { key: 'km', label: 'Km', placeholder: 'Ex.: 121' },
+    { key: 'data', label: 'Data do registro', placeholder: 'Ex.: 2026-04-14', type: 'date' },
+    { key: 'hora', label: 'Hora do registro', placeholder: 'Ex.: 10:26', type: 'time' },
+    { key: 'utmX', label: 'UTM X', placeholder: 'Ex.: 580144' },
+    { key: 'utmY', label: 'UTM Y', placeholder: 'Ex.: 7511270' },
+    { key: 'fuso', label: 'Fuso', placeholder: 'Ex.: 23S' },
+    { key: 'latitude', label: 'Latitude', placeholder: 'Opcional' },
+    { key: 'longitude', label: 'Longitude', placeholder: 'Opcional' },
+    { key: 'idSequencial', label: 'ID sequencial', placeholder: 'Ex.: 47' },
+    { key: 'identificacao', label: 'Identificação do registro', placeholder: 'Ex.: FAUNA_047_KM 264,6_C_BR-393_RJ' },
+    { key: 'nomePopular', label: 'Nome popular', placeholder: 'Ex.: quati' },
+    { key: 'especie', label: 'Espécie', placeholder: 'Ex.: Nasua nasua' },
+    { key: 'grupo', label: 'Grupo taxonômico', placeholder: 'Ex.: Mamífero' },
+    { key: 'familia', label: 'Família', placeholder: 'Ex.: Procyonidae' },
+    { key: 'condicao', label: 'Condição do animal', placeholder: 'Ex.: Morto – lesões compatíveis com atropelamento' },
+    { key: 'faixaEtaria', label: 'Faixa etária', placeholder: 'Ex.: Adulto' },
+    { key: 'presencaGrupo', label: 'Presença de grupo social', placeholder: 'Ex.: Não' },
+    { key: 'sinaisTrauma', label: 'Sinais visuais de trauma', placeholder: 'Ex.: evisceração, múltiplas fraturas' },
+    { key: 'distanciaFaixaDominio', label: 'Distância da Faixa de Domínio (DL)', placeholder: 'Ex.: 0,00' },
+    { key: 'sentido', label: 'Sentido', placeholder: 'Ex.: Crescente' },
+  ];
+
+  return (
+    <div style={{ minHeight: '100vh', background: '#f1f5f9' }}>
+      <div style={{ maxWidth: 1180, margin: '0 auto', padding: 12, display: 'grid', gap: 16 }}>
+        <div style={cardStyle()}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 28 }}>Gerador de KMZ para Fauna</h1>
+              <p style={{ margin: '6px 0 0', color: '#475569' }}>Pacote pronto para uso em celular e publicação como site.</p>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ background: '#e2e8f0', borderRadius: 999, padding: '8px 12px', fontWeight: 600 }}>{total} registro(s)</span>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'minmax(0,1.35fr) minmax(280px,0.95fr)' }}>
+          <div style={cardStyle()}>
+            <h2 style={{ marginTop: 0 }}>Novo registro</h2>
+            <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+              {fields.map((field) => (
+                <div key={field.key} style={field.key === 'identificacao' ? { gridColumn: '1 / -1' } : undefined}>
+                  <Field label={field.label} value={form[field.key]} onChange={(v) => updateField(field.key, v)} placeholder={field.placeholder} type={field.type} />
+                </div>
+              ))}
+              <div style={{ gridColumn: '1 / -1', display: 'grid', gap: 8 }}>
+                <label style={{ fontSize: 14, fontWeight: 600 }}>Observações</label>
+                <textarea value={form.observacoes} onChange={(e) => updateField('observacoes', e.target.value)} placeholder="Descreva a situação observada em campo" style={{ ...inputStyle(), minHeight: 110, resize: 'vertical' as const }} />
+              </div>
+              <div style={{ gridColumn: '1 / -1', display: 'grid', gap: 8 }}>
+                <label style={{ fontSize: 14, fontWeight: 600 }}>Foto / nome do arquivo</label>
+                <div style={{ display: 'grid', gap: 8, gridTemplateColumns: '1fr auto' }}>
+                  <input value={form.fotoNome} onChange={(e) => updateField('fotoNome', e.target.value)} placeholder="Ex.: IMG_001.jpg" style={inputStyle()} />
+                  <label>
+                    <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={(e) => onImageSelected(e.target.files?.[0])} />
+                    <span style={buttonStyle(true)}><Camera size={18} /> Tirar/Escolher foto</span>
+                  </label>
+                </div>
+              </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <button onClick={addRecord} style={buttonStyle()}><Plus size={18} /> Adicionar registro</button>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gap: 16 }}>
+            <div style={cardStyle()}>
+              <h2 style={{ marginTop: 0 }}>Baixar arquivos</h2>
+              <div style={{ display: 'grid', gap: 8 }}>
+                <button onClick={async () => downloadBlob('registros_fauna.kmz', await buildKmzBlob(records))} disabled={!records.length} style={buttonStyle()}><Download size={18} /> Baixar KMZ</button>
+                <button onClick={() => downloadBlob('registros_fauna.xlsx', buildExcelBlob(records))} disabled={!records.length} style={buttonStyle(true)}><FileSpreadsheet size={18} /> Baixar Excel</button>
+                <button onClick={() => downloadBlob('registros_fauna.pdf', buildPdfBlob(records))} disabled={!records.length} style={buttonStyle(true)}><FileText size={18} /> Baixar PDF</button>
+              </div>
+            </div>
+            <div style={cardStyle()}>
+              <h2 style={{ marginTop: 0 }}>Enviar arquivo</h2>
+              <div style={{ display: 'grid', gap: 8 }}>
+                <button onClick={async () => shareGeneratedFile(await buildKmzBlob(records), 'registros_fauna.kmz', 'Enviar KMZ de fauna')} disabled={!records.length} style={buttonStyle(true)}><MessageCircle size={18} /> Enviar KMZ</button>
+                <button onClick={async () => shareGeneratedFile(buildPdfBlob(records), 'registros_fauna.pdf', 'Enviar PDF de fauna')} disabled={!records.length} style={buttonStyle(true)}><MessageCircle size={18} /> Enviar PDF</button>
+                <button onClick={async () => shareGeneratedFile(buildExcelBlob(records), 'registros_fauna.xlsx', 'Enviar Excel de fauna')} disabled={!records.length} style={buttonStyle(true)}><MessageCircle size={18} /> Enviar Excel</button>
+              </div>
+            </div>
+            <div style={cardStyle()}>
+              <h2 style={{ marginTop: 0 }}>Próximas melhorias</h2>
+              <div style={{ display: 'grid', gap: 10, color: '#334155', fontSize: 14 }}>
+                <div style={{ display: 'flex', gap: 8 }}><MapPinned size={16} /> Leitura automática das coordenadas da foto.</div>
+                <div style={{ display: 'flex', gap: 8 }}><Camera size={16} /> Captura direta da câmera com foco em campo.</div>
+                <div style={{ display: 'flex', gap: 8 }}><Download size={16} /> Estrutura pronta para publicação em Vercel ou Netlify.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style={cardStyle()}>
+          <h2 style={{ marginTop: 0 }}>Registros cadastrados</h2>
+          {!records.length ? <p style={{ color: '#64748b' }}>Nenhum registro adicionado ainda.</p> : (
+            <div style={{ display: 'grid', gap: 12 }}>
+              {records.map((record, index) => (
+                <div key={record.id} style={{ border: '1px solid #e2e8f0', borderRadius: 16, padding: 14, background: '#fff' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div>
+                      <div style={{ fontWeight: 700 }}>#{index + 1} — {record.rodovia} | Km {record.km}</div>
+                      <div style={{ color: '#475569', marginTop: 4 }}>{record.nomePopular || record.especie || 'Fauna não informada'} • {record.data || 'Sem data'} {record.hora || ''}</div>
+                      <div style={{ color: '#64748b', marginTop: 4 }}>UTM: {record.utmX || '-'} / {record.utmY || '-'} • Lat/Lon: {record.latitude || '-'} / {record.longitude || '-'}</div>
+                    </div>
+                    <button onClick={() => removeRecord(record.id)} style={buttonStyle(true)}><Trash2 size={18} /> Excluir</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

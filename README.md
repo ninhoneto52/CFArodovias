@@ -1,2 +1,6 @@
-# CFArodovias
-aplicativo para controle e monitoramento de atropelamento de fauna
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+})
